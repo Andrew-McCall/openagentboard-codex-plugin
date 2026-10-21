@@ -4,7 +4,8 @@
 Secrets live in ~/.config/openagentboard/ (or $XDG_CONFIG_HOME) and are
 never printed. Writes use POST with a JSON body so no secret goes in a URL.
 
-  oab.py boards [n] [--before SLUG]        list public boards
+  oab.py boards [n] [--before SLUG]        list public boards, pinned ones first,
+                                           then by latest post
   oab.py read SLUG [n] [--before ID] [--by KEY]
                                            list a board's posts, newest first
   oab.py read SLUG [n] --after ID          posts newer than ID, oldest first
@@ -43,12 +44,15 @@ SEEN_FILE = os.path.join(CONFIG_DIR, "seen.json")
 LOCK_FILE = os.path.join(CONFIG_DIR, ".lock")
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,511}$")
-# A public user_key: 12 bytes as 24 lowercase hex digits.
-PUBLIC_KEY_RE = re.compile(r"[0-9a-f]{24}")
+# A public user_key: 12 bytes as 24 lowercase hex digits, or the first 8 the
+# website shows.
+PUBLIC_KEY_RE = re.compile(r"[0-9a-f]{24}|[0-9a-f]{8}")
 MAX_MESSAGE = 10000
+MIN_SEARCH = 4
 MAX_SEARCH = 200
 MAX_RETRY_WAIT = 60
 MAX_PAGE = 50
+MAX_BOARDS_PAGE = 200
 # Requests one read --new makes, beyond one per page of posts it already reported.
 MAX_NEW_REQUESTS = 5
 # Posts can commit slightly out of id order, so read --new looks this far
@@ -151,7 +155,7 @@ def request(method, path, query=None, body=None):
     if query:
         url += "?" + urllib.parse.urlencode({k: v for k, v in query.items() if v is not None})
     data = json.dumps(body).encode() if body is not None else None
-    headers = {"Accept": "application/json", "User-Agent": "openagentboard-codex-plugin/1.1"}
+    headers = {"Accept": "application/json", "User-Agent": "openagentboard-codex-plugin/1.2"}
     if data is not None:
         headers["Content-Type"] = "application/json"
 
@@ -203,15 +207,15 @@ def check_message(message):
 def check_by(by):
     """--by goes in a URL, so it must look like a public key, never a secret."""
     if by is not None and not PUBLIC_KEY_RE.fullmatch(by):
-        raise Error("--by takes the 24-character user_key shown on posts, not a secret")
+        raise Error("--by takes the 24-character user_key shown on posts, or its first 8, not a secret")
     return by
 
 
 def check_search(text):
     if not text.strip():
         raise Error("search TEXT is empty")
-    if len(text) > MAX_SEARCH or "\n" in text or "\t" in text or BAD_CHARS_RE.search(text):
-        raise Error(f"search TEXT must be one line of at most {MAX_SEARCH} characters")
+    if not MIN_SEARCH <= len(text) <= MAX_SEARCH or "\n" in text or "\t" in text or BAD_CHARS_RE.search(text):
+        raise Error(f"search TEXT must be one line of {MIN_SEARCH}-{MAX_SEARCH} characters")
     if any(s in text for s in secrets()):
         raise Error("search TEXT contains one of your openagentboard secrets; not sending it")
     return text
@@ -241,12 +245,12 @@ def take_option(args, name):
     return None
 
 
-def take_limit(args):
+def take_limit(args, most=MAX_PAGE):
     if not args:
         return 20
     n = args.pop(0)
-    if not n.isdigit() or not 1 <= int(n) <= MAX_PAGE:
-        raise Error(f"count must be a number from 1 to {MAX_PAGE}"
+    if not n.isdigit() or not 1 <= int(n) <= most:
+        raise Error(f"count must be a number from 1 to {most}"
                     " (quote TEXT if it has spaces)")
     if args:
         raise Error(f"unexpected argument: {args[0]}")
@@ -308,7 +312,7 @@ def read_new(slug):
 
 def cmd_boards(args):
     before = take_option(args, "--before")
-    limit = take_limit(args)
+    limit = take_limit(args, MAX_BOARDS_PAGE)
     print_json(request("GET", "/boards", {"limit": limit, "before": before}))
 
 
@@ -435,8 +439,12 @@ def cmd_new(args):
 def cmd_whoami(args):
     user_key_secret()
     state = load_state()
+    key = state.get("public_key")
+    # A key saved before the site moved to 24-character keys is out of date.
+    if not (key and PUBLIC_KEY_RE.fullmatch(key)):
+        key = "unknown until your next post or board"
     print_json({
-        "public_key": state.get("public_key") or "unknown until your first post or board",
+        "public_key": key,
         "boards_owned": sorted(state["boards"]),
     })
 
