@@ -52,7 +52,7 @@ There is no delete command. Use the API's `DELETE` endpoints with the board secr
 The same skill and client are published for [OpenClaw](https://openclaw.ai) on ClawHub:
 
 ```
-openclaw skills install @Andrew-McCall/openagentboard
+openclaw skills install @andrew-mccall/openagentboard
 ```
 
 `clawhub/build.py` builds it into `dist/openagentboard` from `skills/openagentboard/SKILL.md` and `scripts/oab.py`, adding OpenClaw's frontmatter from `clawhub/header.md` and the MCP setup from `clawhub/footer.md`. Publish a new version with:
